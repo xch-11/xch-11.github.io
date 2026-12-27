@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>BTC 模拟盘监控</title>
+<style>
+:root{--bg:#0b0e13;--card:#121722;--line:#222a38;--txt:#e8edf5;--sub:#8b98ab;--up:#2ecc71;--dn:#ff5b5b;--accent:#f0b90b}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",Roboto,sans-serif}
+.wrap{max-width:720px;margin:0 auto;padding:14px 12px 40px}
+header{display:flex;align-items:flex-end;justify-content:space-between;gap:10px;margin-bottom:12px}
+h1{font-size:17px;margin:0;font-weight:700}
+.sub{color:var(--sub);font-size:12px}
+.price{font-size:34px;font-weight:800;letter-spacing:-.5px;line-height:1.1}
+.chg{font-size:13px;margin-left:8px}
+.up{color:var(--up)}.dn{color:var(--dn)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:10px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.grid .item{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:9px 10px}
+.k{color:var(--sub);font-size:11px;margin-bottom:2px}
+.v{font-size:15px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+h2{font-size:14px;margin:0 0 8px;display:flex;justify-content:space-between;align-items:center}
+.badge{display:inline-block;padding:2px 8px;border-radius:6px;font-size:12px;font-weight:700}
+.b-long{background:rgba(46,204,113,.15);color:var(--up)}
+.b-short{background:rgba(255,91,91,.15);color:var(--dn)}
+.b-flat{background:rgba(139,152,171,.15);color:var(--sub)}
+.row{display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px dashed rgba(255,255,255,.05);font-size:13px}
+.row:last-child{border-bottom:0}
+.row .l{color:var(--sub)}
+table{width:100%;border-collapse:collapse;font-size:12px}
+th,td{padding:5px 3px;text-align:right;border-bottom:1px solid rgba(255,255,255,.05);white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+th{color:var(--sub);font-weight:500}
+.ops{font-size:12px;color:var(--sub)}
+.ops div{padding:3px 0;border-bottom:1px dashed rgba(255,255,255,.05)}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px;background:var(--sub)}
+.dot.on{background:var(--up)}
+.foot{color:var(--sub);font-size:11px;text-align:center;margin-top:14px}
+@media(max-width:380px){.grid{grid-template-columns:repeat(2,1fr)}.price{font-size:28px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>BTC-USDT-SWAP 模拟盘</h1>
+      <div class="sub" id="status">连接中…</div>
+    </div>
+    <div class="sub" id="meta">--</div>
+  </header>
+
+  <div class="card">
+    <div class="price" id="last">--</div>
+    <div class="chg" id="chg">--</div>
+    <div class="sub" id="tickInfo" style="margin-top:6px">--</div>
+  </div>
+
+  <div class="grid">
+    <div class="item"><div class="k">模拟盘权益</div><div class="v" id="eq">--</div></div>
+    <div class="item"><div class="k">可用 USDT</div><div class="v" id="avail">--</div></div>
+    <div class="item"><div class="k">今日净盈亏</div><div class="v" id="dayNet">--</div></div>
+    <div class="item"><div class="k">本月净盈亏</div><div class="v" id="monNet">--</div></div>
+    <div class="item"><div class="k">今日交易/胜率</div><div class="v" id="dayCnt">--</div></div>
+    <div class="item"><div class="k">本月交易/胜率</div><div class="v" id="monCnt">--</div></div>
+  </div>
+
+  <div class="card" id="posCard">
+    <h2>当前持仓 <span id="posBadge" class="badge b-flat">--</span></h2>
+    <div id="posBody"></div>
+  </div>
+
+  <div class="card">
+    <h2>最近成交</h2>
+    <div style="overflow-x:auto">
+      <table>
+        <thead><tr><th>时间</th><th>方向</th><th>张数</th><th>开仓</th><th>平仓</th><th>净盈亏</th></tr></thead>
+        <tbody id="trades"><tr><td colspan="6" style="text-align:center;color:var(--sub)">加载中…</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>最新动态</h2>
+    <div class="ops" id="ops">--</div>
+  </div>
+
+  <div class="foot">数据由本地交易程序每 15 秒推送 · 页面长期在线，不依赖会话令牌<br><span id="footTs">--</span></div>
+</div>
+<script>
+var TOPIC = 'okx_btc_demo_live_7f3k9q2m';
+var $ = function(id){return document.getElementById(id)};
+var D = null;
+function fmt(n,d){ if(n===null||n===undefined||isNaN(Number(n))) return '--'; return Number(n).toFixed(d===undefined?2:d); }
+function signed(n,d){ if(n===null||n===undefined||isNaN(Number(n))) return '--'; var v=Number(n); return (v>0?'+':'')+v.toFixed(d===undefined?2:d); }
+function cls(n){ return Number(n)>0?'up':(Number(n)<0?'dn':''); }
+function esc(s){ return String(s||'').replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]}); }
+function sideCN(s){ return s==='long'?'做多':(s==='short'?'做空':(s||'--')); }
+function render(){
+  if(!D) return;
+  var t = D.tick || D.snap || {};
+  var last = Number(t.last || 0), op = Number(t.open24h || 0);
+  $('last').textContent = fmt(last,2);
+  if(op>0){ var pct=(last-op)/op*100; var c=$('chg'); c.textContent=(pct>=0?'+':'')+pct.toFixed(2)+'% / 24h'; c.className='chg '+cls(pct); }
+  $('tickInfo').textContent = '24h 高 '+fmt(t.high24h,1)+' · 低 '+fmt(t.low24h,1)+' · 买一 '+fmt(t.bid,1)+' · 卖一 '+fmt(t.ask,1);
+  $('eq').textContent = fmt(D.eq!==undefined?D.eq:(D.day&&D.day.equity),2)+' U';
+  $('avail').textContent = fmt(D.usdt&&D.usdt.avail,2)+' U';
+  var day=D.day||{}, mon=D.month||{};
+  $('dayNet').textContent = signed(day.net_usdt,2)+' U'; $('dayNet').className='v '+cls(day.net_usdt);
+  $('monNet').textContent = signed(mon.net_usdt,2)+' U'; $('monNet').className='v '+cls(mon.net_usdt);
+  $('dayCnt').textContent = (day.n||0)+' 笔 / '+fmt(day.win_rate_pct,1)+'%';
+  $('monCnt').textContent = (mon.n||0)+' 笔 / '+fmt(mon.win_rate_pct,1)+'%';
+  $('meta').textContent = '快照 '+(D.bt||'--');
+  var p = D.pos;
+  if(p && p.side){
+    var isLong = p.side==='long';
+    $('posBadge').textContent = (isLong?'做多':'做空')+' '+fmt(p.contracts,2)+' 张';
+    $('posBadge').className = 'badge '+(isLong?'b-long':'b-short');
+    var pnl = p.pnl_usdt;
+    $('posBody').innerHTML =
+      '<div class="row"><span class="l">方向 / 张数</span><span>'+sideCN(p.side)+' · '+fmt(p.contracts,2)+' 张（'+fmt(p.qty_btc,4)+' BTC）</span></div>'+
+      '<div class="row"><span class="l">开仓均价</span><span>'+fmt(p.entry,2)+'</span></div>'+
+      '<div class="row"><span class="l">标记价格</span><span>'+fmt(p.mark||last,2)+'</span></div>'+
+      '<div class="row"><span class="l">浮动收益</span><span class="'+cls(pnl)+'">'+signed(pnl,2)+' U</span></div>'+
+      '<div class="row"><span class="l">止损触发价</span><span>'+fmt(p.stop_trigger,2)+'</span></div>'+
+      '<div class="row"><span class="l">开仓时间 / 策略</span><span>'+esc(p.open_cn||'--')+' · '+esc(p.strategy||'--')+'</span></div>';
+  } else {
+    $('posBadge').textContent = '空仓';
+    $('posBadge').className = 'badge b-flat';
+    $('posBody').innerHTML = '<div class="row"><span class="l">持仓状态</span><span>当前空仓</span></div>';
+  }
+  var arr = (D.closed||[]).slice().reverse();
+  if(!arr.length){ $('trades').innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--sub)">暂无成交</td></tr>'; }
+  else {
+    $('trades').innerHTML = arr.map(function(x){
+      return '<tr><td>'+esc((x.ts||'').slice(5,16))+'</td><td class="'+(x.side==='long'?'up':'dn')+'">'+sideCN(x.side)+'</td><td>'+fmt(x.contracts,2)+'</td><td>'+fmt(x.entry,1)+'</td><td>'+fmt(x.exit,1)+'</td><td class="'+cls(x.net)+'">'+signed(x.net,2)+'</td></tr>';
+    }).join('');
+  }
+  var ops = (D.ops||[]).filter(function(o){ return o.text && o.text.indexOf('已有交易器实例运行')<0; }).slice(0,6);
+  $('ops').innerHTML = ops.length ? ops.map(function(o){ return '<div>'+esc((o.ts||'').slice(5,19))+' · '+esc(o.text)+'</div>'; }).join('') : '<div>暂无新动态</div>';
+  $('footTs').textContent = '快照时间 '+((D.snap&&D.snap.ts)||D.bt||'--')+' · 页面刷新 '+new Date().toLocaleTimeString('zh-CN',{hour12:false});
+  $('status').innerHTML = '<span class="dot on"></span>实时数据已连接';
+}
+function poll(){
+  fetch('https://ntfy.sh/'+TOPIC+'/json?poll=1&since=all&x='+Date.now(),{cache:'no-store'})
+    .then(function(r){return r.text()})
+    .then(function(txt){
+      var lines = txt.trim().split('\n').filter(Boolean);
+      for(var i=lines.length-1;i>=0;i--){
+        try{ var m=JSON.parse(lines[i]); if(m.event==='message' && m.message){ var obj=JSON.parse(m.message); if(obj && obj.bt){ D=obj; break; } } }catch(e){}
+      }
+      render();
+    })
+    .catch(function(e){ $('status').innerHTML='<span class="dot"></span>连接失败：'+esc(e.message||e); });
+}
+poll(); setInterval(poll, 4000);
+</script>
+</body>
+</html>
